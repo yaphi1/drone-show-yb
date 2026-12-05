@@ -70,6 +70,12 @@ const FLY_IN_DISTANCE = 60;
  */
 const FLY_IN_ROW_EXTRA_DISTANCE = 15;
 /**
+ * How far above or below its grid spot each drone starts, so they don't fly in as one flat sheet.
+ * Each drone descends or climbs into line as it flies, reaching the grid's height on arrival.
+ * Starting heights stay `GRID_HEIGHT - below` or more above the floor.
+ */
+const FLY_IN_HEIGHT_OFFSET = { below: 0.4, above: 4 };
+/**
  * How the drones fly in, like real show drones: ease up to a steady cruise, then brake gently over
  * a long stretch and settle into place, rather than zipping in and stopping dead.
  */
@@ -183,7 +189,7 @@ export function planShow(parts: DronePartSpec[]): ShowPlan {
   const gridRadius = Math.max(...grid.map(({ gridSpot }) => gridSpot.distanceTo(center)));
   const maxColumnOffset = Math.max(...grid.map(({ gridSpot }) => Math.abs(gridSpot.x - hero.gridSpot.x)));
 
-  const arrivals = grid.map(({ slot, gridSpot, row }) => {
+  const arrivals = grid.map(({ slot, gridSpot, row }, index) => {
     if (slot === hero.slot) {
       return {
         slot,
@@ -203,11 +209,22 @@ export function planShow(parts: DronePartSpec[]): ShowPlan {
       (Math.abs(offset) / maxColumnOffset) * FLY_IN_COLUMN_SPREAD +
       (row / Math.max(rowCount - 1, 1)) * FLY_IN_ROW_SPREAD;
     const distance = FLY_IN_DISTANCE + seededRandom(row) * FLY_IN_ROW_EXTRA_DISTANCE;
+    // Seeds past the rows' seeds, so a drone's height doesn't follow its row's distance.
+    const heightOffset = THREE.MathUtils.lerp(
+      -FLY_IN_HEIGHT_OFFSET.below,
+      FLY_IN_HEIGHT_OFFSET.above,
+      seededRandom(rowCount + index),
+    );
     return {
       slot,
       gridSpot,
       row,
-      start: gridSpot.clone().setX(gridSpot.x + side * distance),
+      // Differing heights can't bring two drones together: each stays at least a grid space ahead
+      // of the next along x.
+      start: gridSpot
+        .clone()
+        .setX(gridSpot.x + side * distance)
+        .setY(gridSpot.y + heightOffset),
       arrivalStart,
       // Longer trips take proportionally longer, so every drone flies at the same speed.
       arrivalEnd: arrivalStart + (distance * FLY_IN_CRUISE_FACTOR) / FLY_IN_MOTION.cruiseSpeed,
