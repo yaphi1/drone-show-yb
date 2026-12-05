@@ -3,7 +3,7 @@ import React from "react";
 import { useGLTF } from "@react-three/drei";
 import { useFrame, type ObjectMap } from "@react-three/fiber";
 import { useRef } from "react";
-import type { GLTF } from "three-stdlib";
+import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 type GLTFResult = GLTF &
   ObjectMap & {
