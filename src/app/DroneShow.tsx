@@ -1,8 +1,20 @@
 import { useMemo } from "react";
-import { instancedArray, instanceIndex, mix, rotate, sin, smoothstep, time, vec3 } from "three/tsl";
+import {
+  clamp,
+  float,
+  instancedArray,
+  instanceIndex,
+  max,
+  mix,
+  rotate,
+  sin,
+  smoothstep,
+  vec3,
+} from "three/tsl";
 import * as THREE from "three/webgpu";
 import { type FormationSlot, createFormation } from "./createFormation";
-import { DroneSwarm, useDroneParts } from "./Drone";
+import { type DronePartSpec, DroneSwarm } from "./Drone";
+import { TIMELINE } from "./showTimeline";
 
 /** How many times bigger than one drone the formation is. */
 const FORMATION_SCALE = 170;
@@ -12,6 +24,8 @@ const FORMATION_SPACING = 0.7;
 export const FORMATION_HEIGHT = 30;
 /** Radians per second. Slow, so the big propellers read as part of one giant drone. */
 const FORMATION_PROPELLER_SPEED = 0.8;
+/** Radians per second for each drone's own propellers. */
+const PROPELLER_SPEED = 18;
 
 /**
  * The giant drone's hover. Each axis drifts on its own slow sine, with periods that don't divide
@@ -26,104 +40,246 @@ const HOVER_DRIFT = {
 /** Radians. About 2 degrees: enough to read as a lean without looking unstable. */
 const HOVER_MAX_TILT = 0.035;
 
-const LAUNCH_PAD_SPACING = 1.5;
-/** Lifts drones on the pad so their light, which hangs below the body, clears the floor. */
-const LAUNCH_PAD_HEIGHT = 0.03;
-/** Seconds after the page starts rendering. */
-const FIRST_TAKEOFF = 1.5;
-/** Seconds between one row of launch pads taking off and the next. */
-const ROW_TAKEOFF_STAGGER = 0.3;
-const FLIGHT_DURATION = 9;
+/** Space between neighbors in the flat grid the drones gather in before the formation. */
+const GRID_SPACING = 1.5;
+/** How high the flat grid hovers: a small hop for the first drone. */
+export const GRID_HEIGHT = 0.8;
+/**
+ * Hovering drones hold position well but never perfectly: they wander a few millimeters as the
+ * flight controller corrects for air. Each axis sums two sines with unrelated periods, so the
+ * wander never visibly repeats. Amplitudes are in world units (a drone is about 0.5 wide), speeds
+ * in radians per second.
+ */
+const HOVER_WANDER = {
+  x: [{ amplitude: 0.006, speed: 0.53 }, { amplitude: 0.002, speed: 1.71 }],
+  y: [{ amplitude: 0.005, speed: 0.83 }, { amplitude: 0.002, speed: 2.37 }],
+  z: [{ amplitude: 0.006, speed: 0.61 }, { amplitude: 0.002, speed: 1.93 }],
+};
+/** Lifts the first drone so its light, which hangs below the body, clears the floor. */
+const FLOOR_HEIGHT = 0.03;
+
+/** How far beside its grid spot each drone starts, so it begins out of view. */
+const FLY_IN_DISTANCE = 120;
+const FLY_IN_DURATION = 8;
+/** Seconds between the innermost and outermost columns setting off, so the grid fills outward. */
+const FLY_IN_COLUMN_SPREAD = 10;
+/** Seconds between the front and back rows setting off, so the arrival isn't one flat wall. */
+const FLY_IN_ROW_SPREAD = 1.5;
+/** Seconds the full grid hovers before heading for the formation. */
+const GRID_HOLD = 3;
+/** Seconds between one grid row heading for the formation and the next. */
+const ROW_DEPARTURE_STAGGER = 0.3;
+const FORMATION_FLIGHT_DURATION = 9;
 
 type Flight = {
   slot: FormationSlot;
-  launchPad: THREE.Vector3;
-  takeoffTime: number;
+  /** Where the drone hovers in the flat grid. */
+  gridSpot: THREE.Vector3;
+  /** Where it starts: on the floor for the first drone, off to one side for the rest. */
+  start: THREE.Vector3;
+  arrivalStart: number;
+  arrivalEnd: number;
+  /** When it leaves the grid for its formation slot. */
+  departure: number;
+};
+
+export type ShowPlan = {
+  /** The first flight is the hero's. */
+  flights: Flight[];
+  /** The grid spot of the drone that starts alone on the floor. */
+  heroSpot: THREE.Vector3;
+  /** Distance from the grid's center to its farthest drone. */
+  gridRadius: number;
+  /** When every drone has arrived in the grid. */
+  gridComplete: number;
+  formationStart: number;
+  /** When the last drone settles into the formation. */
+  formationEnd: number;
 };
 
 /**
- * Drones take off from a grid of launch pads and fly to their slots in a giant version of the
- * drone. Slots on the giant drone's propellers keep circling, so the big propellers spin.
+ * One drone sits on the floor, takes off and hovers. The rest fly in from the sides to hover in
+ * a flat grid around it. Then every drone flies to its slot in a giant version of the drone.
  */
-export function DroneShow({ wireframe }: { wireframe: boolean }) {
-  const parts = useDroneParts();
+export function planShow(parts: DronePartSpec[]): ShowPlan {
+  const slots = createFormation(parts, {
+    scale: FORMATION_SCALE,
+    spacing: FORMATION_SPACING,
+    offset: new THREE.Vector3(0, FORMATION_HEIGHT, 0),
+  });
 
-  const flights = useMemo(() => {
-    const slots = createFormation(parts, {
-      scale: FORMATION_SCALE,
-      spacing: FORMATION_SPACING,
-      offset: new THREE.Vector3(0, FORMATION_HEIGHT, 0),
-    });
-    return planFlights(slots);
-  }, [parts]);
-
-  const dronePosition = useMemo(() => createFlightPositionNode(flights), [flights]);
-
-  return (
-    <DroneSwarm count={flights.length} dronePosition={dronePosition} wireframe={wireframe} />
-  );
-}
-
-/**
- * Lays launch pads out in rows and gives each row the slots at the matching depth, sorted left
- * to right. Neighbors on the ground stay neighbors in the air, so flight paths rarely cross.
- */
-function planFlights(slots: FormationSlot[]): Flight[] {
   const columnCount = Math.ceil(Math.sqrt(slots.length));
   const rowCount = Math.ceil(slots.length / columnCount);
   const slotsFrontToBack = [...slots].sort((a, b) => a.position.z - b.position.z);
-  const flights: Flight[] = [];
 
+  // Each grid row takes the slots at the matching depth, sorted left to right. Neighbors in the
+  // grid stay neighbors in the formation, so flight paths rarely cross.
+  const grid: { slot: FormationSlot; gridSpot: THREE.Vector3; row: number }[] = [];
   for (let row = 0; row < rowCount; row++) {
     const rowSlots = slotsFrontToBack
       .slice(row * columnCount, (row + 1) * columnCount)
       .sort((a, b) => a.position.x - b.position.x);
-
     rowSlots.forEach((slot, column) => {
-      const launchPad = new THREE.Vector3(
-        (column - (rowSlots.length - 1) / 2) * LAUNCH_PAD_SPACING,
-        LAUNCH_PAD_HEIGHT,
-        (row - (rowCount - 1) / 2) * LAUNCH_PAD_SPACING,
+      const gridSpot = new THREE.Vector3(
+        (column - (rowSlots.length - 1) / 2) * GRID_SPACING,
+        GRID_HEIGHT,
+        (row - (rowCount - 1) / 2) * GRID_SPACING,
       );
-      flights.push({
-        slot,
-        launchPad,
-        takeoffTime: FIRST_TAKEOFF + row * ROW_TAKEOFF_STAGGER,
-      });
+      grid.push({ slot, gridSpot, row });
     });
   }
 
-  return flights;
+  const center = new THREE.Vector3(0, GRID_HEIGHT, 0);
+  const hero = grid.reduce((closest, spot) =>
+    spot.gridSpot.distanceTo(center) < closest.gridSpot.distanceTo(center) ? spot : closest,
+  );
+  const gridRadius = Math.max(...grid.map(({ gridSpot }) => gridSpot.distanceTo(center)));
+  const maxColumnOffset = Math.max(...grid.map(({ gridSpot }) => Math.abs(gridSpot.x - hero.gridSpot.x)));
+
+  const arrivals = grid.map(({ slot, gridSpot, row }) => {
+    if (slot === hero.slot) {
+      return {
+        slot,
+        gridSpot,
+        row,
+        start: new THREE.Vector3(gridSpot.x, FLOOR_HEIGHT, gridSpot.z),
+        arrivalStart: TIMELINE.liftoffStart,
+        arrivalEnd: TIMELINE.liftoffEnd,
+      };
+    }
+    // Every drone in a row on one side travels the same distance, and inner ones set off first,
+    // so a drone never catches up with the one ahead of it.
+    const offset = gridSpot.x - hero.gridSpot.x;
+    const side = offset < 0 ? -1 : 1;
+    const arrivalStart =
+      TIMELINE.flyInStart +
+      (Math.abs(offset) / maxColumnOffset) * FLY_IN_COLUMN_SPREAD +
+      (row / Math.max(rowCount - 1, 1)) * FLY_IN_ROW_SPREAD;
+    return {
+      slot,
+      gridSpot,
+      row,
+      start: gridSpot.clone().setX(gridSpot.x + side * FLY_IN_DISTANCE),
+      arrivalStart,
+      arrivalEnd: arrivalStart + FLY_IN_DURATION,
+    };
+  });
+
+  const gridComplete = Math.max(...arrivals.map(({ arrivalEnd }) => arrivalEnd));
+  const formationStart = gridComplete + GRID_HOLD;
+  // The hero goes first, so drawing just the first drone shows only the hero.
+  const heroFirst = [
+    ...arrivals.filter(({ slot }) => slot === hero.slot),
+    ...arrivals.filter(({ slot }) => slot !== hero.slot),
+  ];
+  const flights = heroFirst.map(({ row, ...arrival }) => ({
+    ...arrival,
+    departure: formationStart + row * ROW_DEPARTURE_STAGGER,
+  }));
+  const formationEnd =
+    formationStart + (rowCount - 1) * ROW_DEPARTURE_STAGGER + FORMATION_FLIGHT_DURATION;
+
+  return { flights, heroSpot: hero.gridSpot, gridRadius, gridComplete, formationStart, formationEnd };
+}
+
+type DroneShowProps = {
+  plan: ShowPlan;
+  /** Seconds since the show started. */
+  showTime: THREE.Node<"float">;
+  /** 0 to 1: how brightly the drones' lights glow. */
+  lightLevel: THREE.Node<"float">;
+  /** 1 where fog is clear, 0 where it's solid. */
+  fogVisibility: THREE.Node<"float">;
+  /** 0 to 1: how far the wireframe-to-solid scan has swept across each drone. */
+  solidReveal: THREE.Node<"float">;
+  isRevealing: boolean;
+  wireframe: boolean;
+  /** Before the fly-in, only the hero is drawn. The rest are off screen, and drawing them costs frames. */
+  isHeroAlone: boolean;
+};
+
+export function DroneShow({ plan, showTime, isHeroAlone, ...swarmProps }: DroneShowProps) {
+  const dronePosition = useMemo(
+    () => createFlightPositionNode(plan.flights, showTime),
+    [plan, showTime],
+  );
+  const propellerAngle = useMemo(() => createPropellerAngleNode(showTime), [showTime]);
+
+  return (
+    <DroneSwarm
+      count={isHeroAlone ? 1 : plan.flights.length}
+      dronePosition={dronePosition}
+      propellerAngle={propellerAngle}
+      {...swarmProps}
+    />
+  );
 }
 
 /**
- * Each drone's position as a function of time: eased from its launch pad toward its slot, with
- * spinning slots circling their center and every slot hovering with the giant drone the whole way.
+ * The propellers' turn in radians. Speed ramps up linearly, so the angle is the ramp's integral:
+ * quadratic while spinning up, then linear at full speed.
  */
-function createFlightPositionNode(flights: Flight[]) {
+function createPropellerAngleNode(showTime: THREE.Node<"float">) {
+  const { propellersStart, propellerSpinUp } = TIMELINE;
+  const sinceStart = showTime.sub(propellersStart);
+  const rampTime = clamp(sinceStart, 0, propellerSpinUp);
+  const fullSpeedTime = max(sinceStart.sub(propellerSpinUp), 0);
+  return rampTime.mul(rampTime).div(2 * propellerSpinUp).add(fullSpeedTime).mul(PROPELLER_SPEED);
+}
+
+/**
+ * Each drone's position as a function of time: eased from its start to its grid spot, then from
+ * the grid to its formation slot. Spinning slots circle their center and every slot hovers with
+ * the giant drone the whole way.
+ */
+function createFlightPositionNode(flights: Flight[], showTime: THREE.Node<"float">) {
   // vec4 rather than vec3 because WGSL pads vec3 array elements to 16 bytes anyway, so the
   // spare w carries one extra value per drone.
-  const launchData = new Float32Array(flights.length * 4);
+  const startData = new Float32Array(flights.length * 4);
+  const gridData = new Float32Array(flights.length * 4);
   const slotData = new Float32Array(flights.length * 4);
   const spinCenterData = new Float32Array(flights.length * 4);
 
   flights.forEach((flight, i) => {
-    launchData.set([...flight.launchPad.toArray(), flight.takeoffTime], i * 4);
+    startData.set([...flight.start.toArray(), flight.arrivalStart], i * 4);
+    gridData.set([...flight.gridSpot.toArray(), flight.arrivalEnd], i * 4);
     const { position, spin } = flight.slot;
     // w = 0 keeps stationary slots from turning.
     slotData.set([...position.toArray(), spin?.direction ?? 0], i * 4);
-    spinCenterData.set(spin?.center.toArray() ?? [0, 0, 0], i * 4);
+    spinCenterData.set([...(spin?.center.toArray() ?? [0, 0, 0]), flight.departure], i * 4);
   });
 
-  const launch = instancedArray(launchData, "vec4").element(instanceIndex);
+  const start = instancedArray(startData, "vec4").element(instanceIndex);
+  const grid = instancedArray(gridData, "vec4").element(instanceIndex);
   const slot = instancedArray(slotData, "vec4").element(instanceIndex);
-  const spinCenter = instancedArray(spinCenterData, "vec4").element(instanceIndex).xyz;
+  const spinCenterAndDeparture = instancedArray(spinCenterData, "vec4").element(instanceIndex);
+  const spinCenter = spinCenterAndDeparture.xyz;
+  const departure = spinCenterAndDeparture.w;
 
-  const spinAngle = time.mul(FORMATION_PROPELLER_SPEED).mul(slot.w);
+  const arrivalProgress = smoothstep(start.w, grid.w, showTime);
+  // Each drone gets its own phase per axis, so neighbors don't wander in step.
+  const phase = float(instanceIndex);
+  const wanderAxis = (waves: typeof HOVER_WANDER.x, axisOffset: number) =>
+    waves
+      .map(({ amplitude, speed }, wave) =>
+        sin(showTime.mul(speed).add(phase.mul(1 + wave + axisOffset))).mul(amplitude),
+      )
+      .reduce((sum, wave) => sum.add(wave));
+  const wander = vec3(
+    wanderAxis(HOVER_WANDER.x, 0),
+    wanderAxis(HOVER_WANDER.y, 2),
+    wanderAxis(HOVER_WANDER.z, 4),
+  );
+  const gridPosition = mix(start.xyz, grid.xyz, arrivalProgress).add(wander.mul(arrivalProgress));
+
+  const spinAngle = showTime.mul(FORMATION_PROPELLER_SPEED).mul(slot.w);
   const circlingSlot = rotate(slot.xyz.sub(spinCenter), vec3(0, spinAngle, 0)).add(spinCenter);
-  const takeoffTime = launch.w;
-  const flightProgress = smoothstep(takeoffTime, takeoffTime.add(FLIGHT_DURATION), time);
-  return mix(launch.xyz, hover(circlingSlot), flightProgress);
+  const formationProgress = smoothstep(
+    departure,
+    departure.add(FORMATION_FLIGHT_DURATION),
+    showTime,
+  );
+  return mix(gridPosition, hover(circlingSlot, showTime), formationProgress);
 }
 
 /**
@@ -132,10 +288,10 @@ function createFlightPositionNode(flights: Flight[]) {
  * ends of the swing, pointing back toward the middle. So the lean follows the same sine as the
  * drift, tipping the top back toward center as the drone slows at each end.
  */
-function hover(slotPosition: THREE.Node<"vec3">) {
-  const swingX = sin(time.mul(HOVER_DRIFT.x.speed));
-  const swingY = sin(time.mul(HOVER_DRIFT.y.speed).add(1));
-  const swingZ = sin(time.mul(HOVER_DRIFT.z.speed).add(2));
+function hover(slotPosition: THREE.Node<"vec3">, showTime: THREE.Node<"float">) {
+  const swingX = sin(showTime.mul(HOVER_DRIFT.x.speed));
+  const swingY = sin(showTime.mul(HOVER_DRIFT.y.speed).add(1));
+  const swingZ = sin(showTime.mul(HOVER_DRIFT.z.speed).add(2));
 
   const drift = vec3(
     swingX.mul(HOVER_DRIFT.x.amplitude),
