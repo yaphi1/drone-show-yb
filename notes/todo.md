@@ -1,7 +1,5 @@
 Todo
 
-- Check if we're using WebGPU by default. If not, use WebGPU as the renderer.
-- Investigate THREE.Clock deprecation warning.
 - Allow the "w" key to toggle wireframe mode
 - Set up multiple instances of drones. Do this in the most modern and performant way possible.
 - Make drone's light glow using luminescence (or whatever it's called) and a bloom pass
