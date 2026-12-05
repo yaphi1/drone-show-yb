@@ -1,0 +1,72 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { ShowClock } from "./showClock";
+import styles from "./TimelineControls.module.css";
+
+/**
+ * A debugging aid for jumping around the show without watching it from the start. Hidden until
+ * the "d" key is pressed, so it never shows during a real run.
+ */
+export function TimelineControls({ clock }: { clock: ShowClock }) {
+  const [isVisible, setIsVisible] = useState(false);
+
+  useEffect(() => {
+    const toggleOnD = (event: KeyboardEvent) => {
+      const isShortcut = event.metaKey || event.ctrlKey || event.altKey;
+      if (event.repeat || isShortcut || event.key.toLowerCase() !== "d") {
+        return;
+      }
+      setIsVisible((wasVisible) => !wasVisible);
+    };
+    window.addEventListener("keydown", toggleOnD);
+    return () => window.removeEventListener("keydown", toggleOnD);
+  }, []);
+
+  return isVisible && <TimelinePanel clock={clock} />;
+}
+
+function TimelinePanel({ clock }: { clock: ShowClock }) {
+  const [time, setTime] = useState(clock.time);
+  const [end, setEnd] = useState(clock.end);
+  const [isPlaying, setIsPlaying] = useState(clock.isPlaying);
+
+  // The show ticks the clock inside the canvas, so follow it every animation frame.
+  useEffect(() => {
+    let frame = requestAnimationFrame(function followClock() {
+      setTime(clock.time);
+      setEnd(clock.end);
+      frame = requestAnimationFrame(followClock);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [clock]);
+
+  const togglePlaying = () => {
+    clock.setPlaying(!isPlaying);
+    setIsPlaying(!isPlaying);
+  };
+
+  return (
+    <div className={styles.panel}>
+      <button type="button" className={styles.playButton} onClick={togglePlaying}>
+        {isPlaying ? "Pause" : "Play"}
+      </button>
+      <input
+        type="range"
+        className={styles.scrubber}
+        aria-label="Show time"
+        min={0}
+        max={end}
+        step={0.01}
+        value={Math.min(time, end)}
+        onChange={(event) => clock.seek(event.target.valueAsNumber)}
+        onPointerDown={() => clock.setScrubbing(true)}
+        onPointerUp={() => clock.setScrubbing(false)}
+        onPointerCancel={() => clock.setScrubbing(false)}
+      />
+      <span className={styles.time}>
+        {time.toFixed(2)} / {end.toFixed(2)} s
+      </span>
+    </div>
+  );
+}

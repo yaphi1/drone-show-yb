@@ -1,11 +1,12 @@
 import { OrbitControls, useEnvironment } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { float, fog, rangeFogFactor, uniform } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { useDroneParts } from "./Drone";
 import { DroneShow, FORMATION_HEIGHT, GRID_HEIGHT, type ShowPlan, planShow } from "./DroneShow";
 import { GridFloor } from "./GridFloor";
+import type { ShowClock } from "./showClock";
 import { TIMELINE, smoothstep } from "./showTimeline";
 
 const DAWN_COLOR = new THREE.Color("#ffffff");
@@ -54,8 +55,11 @@ type CameraShot = {
  * night falls, its light comes on and the grid glows. The other drones fly in and gather in a
  * flat grid while the camera pulls back, then they all fly into the giant drone formation.
  * Orbit controls take over once the camera reaches the final view.
+ *
+ * Everything is a function of the clock's time, so pausing or seeking it, backwards too, shows the
+ * show as it is at that moment.
  */
-export function ShowSequence() {
+export function ShowSequence({ clock }: { clock: ShowClock }) {
   const parts = useDroneParts();
   const plan = useMemo(() => planShow(parts), [parts]);
   const cameraMoves = useMemo(() => planCameraMoves(plan), [plan]);
@@ -74,6 +78,7 @@ export function ShowSequence() {
       lightLevel: uniform(0),
       nightLevel: uniform(0),
       solidReveal: uniform(0),
+      isCameraScripted: true,
     }),
     [cameraMoves, dawnEnvironment, nightEnvironment],
   );
@@ -87,17 +92,24 @@ export function ShowSequence() {
   const [isHeroAlone, setIsHeroAlone] = useState(true);
   const [isCameraFree, setIsCameraFree] = useState(false);
 
+  useEffect(() => clock.setEnd(plan.formationEnd), [clock, plan]);
+
   useFrame(({ scene, camera }, delta) => {
-    const time = advanceShow(show, scene, camera, delta);
+    const time = clock.tick(delta);
+    showAt(show, scene, camera, time);
     lightRef.current?.color.lerpColors(SUNLIGHT_COLOR, MOONLIGHT_COLOR, show.nightLevel.value);
-    if (isRevealing && time >= TIMELINE.solidRevealEnd) {
-      setIsRevealing(false);
+    // Seeking can move the time either way, so these flip back as well as forward.
+    const shouldReveal = time < TIMELINE.solidRevealEnd;
+    if (isRevealing !== shouldReveal) {
+      setIsRevealing(shouldReveal);
     }
-    if (isHeroAlone && time >= TIMELINE.flyInStart) {
-      setIsHeroAlone(false);
+    const shouldHeroBeAlone = time < TIMELINE.flyInStart;
+    if (isHeroAlone !== shouldHeroBeAlone) {
+      setIsHeroAlone(shouldHeroBeAlone);
     }
-    if (!isCameraFree && time >= getCameraEndTime(cameraMoves)) {
-      setIsCameraFree(true);
+    const shouldCameraBeFree = time >= getCameraEndTime(cameraMoves);
+    if (isCameraFree !== shouldCameraBeFree) {
+      setIsCameraFree(shouldCameraBeFree);
     }
   });
 
@@ -130,12 +142,14 @@ type ShowState = {
   lightLevel: THREE.UniformNode<"float", number>;
   nightLevel: THREE.UniformNode<"float", number>;
   solidReveal: THREE.UniformNode<"float", number>;
+  /** Whether the scripted moves still own the camera, rather than orbit controls. */
+  isCameraScripted: boolean;
 };
 
-/** Moves the show forward by one frame and returns the seconds since it started. */
-function advanceShow(show: ShowState, scene: THREE.Scene, camera: THREE.Camera, delta: number) {
+/** Sets the scene to how it looks `time` seconds into the show. */
+function showAt(show: ShowState, scene: THREE.Scene, camera: THREE.Camera, time: number) {
   const { cameraMoves } = show;
-  const time = (show.showTime.value += delta);
+  show.showTime.value = time;
 
   const night = smoothstep(TIMELINE.nightStart, TIMELINE.nightEnd, time);
   const sky = scene.background instanceof THREE.Color ? scene.background : new THREE.Color();
@@ -153,15 +167,17 @@ function advanceShow(show: ShowState, scene: THREE.Scene, camera: THREE.Camera, 
   scene.fogNode ??= fog(show.fogColor, rangeFogFactor(show.fogNear, show.fogFar));
   show.fogColor.value.copy(sky);
 
-  // Once the last shot is reached, orbit controls own the camera.
-  if (time < getCameraEndTime(cameraMoves)) {
-    const { target, distance } = placeCamera(camera, cameraMoves, time);
+  // Once the last shot is reached, orbit controls own the camera. Seeking past it in one jump
+  // still lands the camera on the last shot first, so orbit controls start from the final view.
+  const cameraEndTime = getCameraEndTime(cameraMoves);
+  const isCameraScripted = time < cameraEndTime;
+  if (isCameraScripted || show.isCameraScripted) {
+    const { target, distance } = placeCamera(camera, cameraMoves, Math.min(time, cameraEndTime));
     show.fogNear.value = distance * FOG_NEAR.scale + FOG_NEAR.margin;
     show.fogFar.value = distance * FOG_FAR.scale + FOG_FAR.margin;
     camera.lookAt(target);
   }
-
-  return time;
+  show.isCameraScripted = isCameraScripted;
 }
 
 /**
