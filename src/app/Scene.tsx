@@ -1,29 +1,15 @@
 "use client";
 
-import { Environment } from "@react-three/drei";
+import { Environment, OrbitControls } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { useEffect, useState } from "react";
 import { Bloom } from "./Bloom";
-import { DroneSwarm } from "./Drone";
+import { DroneShow, FORMATION_HEIGHT } from "./DroneShow";
+import { GridFloor } from "./GridFloor";
 
-const GRID_SIZE = 10;
-const GRID_SPACING = 0.6;
-
-/** A placeholder formation until drones fly to a shape: a flat square grid centered on the origin. */
-function createGridPositions(): Float32Array {
-  const positions = new Float32Array(GRID_SIZE * GRID_SIZE * 3);
-  const halfWidth = ((GRID_SIZE - 1) * GRID_SPACING) / 2;
-  for (let row = 0; row < GRID_SIZE; row++) {
-    for (let column = 0; column < GRID_SIZE; column++) {
-      const offset = (row * GRID_SIZE + column) * 3;
-      positions[offset] = column * GRID_SPACING - halfWidth;
-      positions[offset + 2] = row * GRID_SPACING - halfWidth;
-    }
-  }
-  return positions;
-}
-
-const gridPositions = createGridPositions();
+const BACKGROUND_COLOR = "#000000";
+/** Cool, dim moonlight so the scene reads as night and the glowing parts stand out. */
+const MOONLIGHT_COLOR = "#7fa8ff";
 
 /** Flips on each press of `key`, ignoring held-key repeats and shortcuts like Cmd+W. */
 function useKeyToggle(key: string) {
@@ -47,11 +33,15 @@ export default function Scene() {
   const isWireframe = useKeyToggle("w");
 
   return (
-    <Canvas camera={{ position: [0, 3, 6] }}>
-      <Environment preset="dawn" background={true} backgroundBlurriness={1} />
-      <ambientLight intensity={0.8} />
-      <directionalLight position={[10, 5, 10]} intensity={2.5} />
-      <DroneSwarm positions={gridPositions} wireframe={isWireframe} />
+    <Canvas camera={{ position: [0, 16, 42] }}>
+      <color attach="background" args={[BACKGROUND_COLOR]} />
+      {/* Lights reflections only. The background stays plain black, so no stars show. */}
+      <Environment preset="night" environmentIntensity={0.3} />
+      <ambientLight intensity={0.15} />
+      <directionalLight position={[10, 20, 10]} intensity={0.6} color={MOONLIGHT_COLOR} />
+      <OrbitControls target={[0, FORMATION_HEIGHT, 0]} />
+      <GridFloor />
+      <DroneShow wireframe={isWireframe} />
       <Bloom />
     </Canvas>
   );
