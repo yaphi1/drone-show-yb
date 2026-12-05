@@ -193,7 +193,6 @@ type DroneShowProps = {
   /** 0 to 1: how far the wireframe-to-solid scan has swept across each drone. */
   solidReveal: THREE.Node<"float">;
   isRevealing: boolean;
-  wireframe: boolean;
   /** Before the fly-in, only the hero is drawn. The rest are off screen, and drawing them costs frames. */
   isHeroAlone: boolean;
 };

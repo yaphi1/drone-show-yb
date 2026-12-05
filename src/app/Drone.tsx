@@ -109,8 +109,6 @@ type DroneSwarmProps = {
   solidReveal: THREE.Node<"float">;
   /** Whether the scan is still running, so the wireframe still shows ahead of it. */
   isRevealing: boolean;
-  /** Shows every drone fully as wireframe, overriding the scan. */
-  wireframe: boolean;
 };
 
 /**
@@ -167,7 +165,6 @@ function DronePart({
   fogVisibility,
   solidReveal,
   isRevealing,
-  wireframe,
   scanRange,
 }: DronePartProps) {
   const { mesh, material, spinDirection } = part;
@@ -208,8 +205,7 @@ function DronePart({
   }, [mesh, spinDirection, dronePosition, propellerAngle, lightLevel, fogVisibility, solidReveal, scanRange]);
 
   const layer = (isWireframe: boolean) => {
-    // The W key's full wireframe skips the scan, so nothing is masked.
-    const maskNode = wireframe ? null : isWireframe ? nodes.wireframeMask : nodes.solidMask;
+    const maskNode = isWireframe ? nodes.wireframeMask : nodes.solidMask;
     return (
       // Culling would use the bounding box of one undisplaced part, so it's turned off.
       <mesh geometry={mesh.geometry} count={count} frustumCulled={false}>
@@ -239,8 +235,8 @@ function DronePart({
 
   return (
     <>
-      {!wireframe && layer(false)}
-      {(wireframe || isRevealing) && layer(true)}
+      {layer(false)}
+      {isRevealing && layer(true)}
     </>
   );
 }

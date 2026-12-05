@@ -55,7 +55,7 @@ type CameraShot = {
  * flat grid while the camera pulls back, then they all fly into the giant drone formation.
  * Orbit controls take over once the camera reaches the final view.
  */
-export function ShowSequence({ isWireframeToggled }: { isWireframeToggled: boolean }) {
+export function ShowSequence() {
   const parts = useDroneParts();
   const plan = useMemo(() => planShow(parts), [parts]);
   const cameraMoves = useMemo(() => planCameraMoves(plan), [plan]);
@@ -113,7 +113,6 @@ export function ShowSequence({ isWireframeToggled }: { isWireframeToggled: boole
         fogVisibility={fogVisibility}
         solidReveal={show.solidReveal}
         isRevealing={isRevealing}
-        wireframe={isWireframeToggled}
         isHeroAlone={isHeroAlone}
       />
     </>
