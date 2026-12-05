@@ -7,8 +7,8 @@ const LINE_COLOR = "#00e5ff";
 /** Low on purpose: against the black sky, brighter lines drown out the drones. */
 const GLOW_INTENSITY = 0.6;
 /** Lines fade out between these distances from the center, so the floor has no hard edge. */
-const FADE_START = 30;
-const FADE_END = 120;
+const FADE_START = 60;
+const FADE_END = 180;
 
 /** A black floor with glowing cyan grid lines, drawn in the shader so they stay crisp up close. */
 export function GridFloor() {

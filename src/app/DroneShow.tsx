@@ -9,7 +9,7 @@ const FORMATION_SCALE = 170;
 /** Closest two drones get in formation. One drone is about 0.5 wide. */
 const FORMATION_SPACING = 0.7;
 /** Lifts the formation so its lowest drones hover well above the floor. */
-export const FORMATION_HEIGHT = 8;
+export const FORMATION_HEIGHT = 30;
 /** Radians per second. Slow, so the big propellers read as part of one giant drone. */
 const FORMATION_PROPELLER_SPEED = 0.8;
 
@@ -33,7 +33,7 @@ const LAUNCH_PAD_HEIGHT = 0.03;
 const FIRST_TAKEOFF = 1.5;
 /** Seconds between one row of launch pads taking off and the next. */
 const ROW_TAKEOFF_STAGGER = 0.3;
-const FLIGHT_DURATION = 6;
+const FLIGHT_DURATION = 9;
 
 type Flight = {
   slot: FormationSlot;
