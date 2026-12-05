@@ -1,28 +1,33 @@
 import { useGLTF } from "@react-three/drei";
 import type { ObjectMap } from "@react-three/fiber";
 import { useMemo } from "react";
-import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { instanceIndex, instancedArray, positionLocal, rotate, time, vec3 } from "three/tsl";
 import * as THREE from "three/webgpu";
 
-type GLTFResult = GLTF &
-  ObjectMap & {
-    nodes: {
-      arms: THREE.Mesh;
-      body: THREE.Mesh;
-      light: THREE.Mesh;
-      propeller: THREE.Mesh;
-      propeller002: THREE.Mesh;
-      propeller003: THREE.Mesh;
-      propeller004: THREE.Mesh;
-      propeller_fasteners: THREE.Mesh;
-      washer: THREE.Mesh;
-    };
-    materials: {
-      body: THREE.MeshStandardMaterial;
-      metal: THREE.MeshStandardMaterial;
-    };
-  };
+const DRONE_MODEL_PATH = "/models/drone.glb";
+
+/**
+ * useGLTF types nodes and materials as loose maps. These checks give the drone's parts real
+ * types, and fail loudly if the model file loses a part the code relies on.
+ */
+function getMesh(nodes: ObjectMap["nodes"], name: string): THREE.Mesh {
+  const node = nodes[name];
+  if (!(node instanceof THREE.Mesh)) {
+    throw new Error(`${DRONE_MODEL_PATH} has no mesh named "${name}"`);
+  }
+  return node;
+}
+
+function getStandardMaterial(
+  materials: ObjectMap["materials"],
+  name: string,
+): THREE.MeshStandardMaterial {
+  const material = materials[name];
+  if (!(material instanceof THREE.MeshStandardMaterial)) {
+    throw new Error(`${DRONE_MODEL_PATH} has no standard material named "${name}"`);
+  }
+  return material;
+}
 
 /** Radians per second. */
 const PROPELLER_SPEED = 18;
@@ -46,7 +51,9 @@ type DroneSwarmProps = {
  * them later without a CPU round trip. Propellers spin in the vertex shader for the same reason.
  */
 export function DroneSwarm({ positions, wireframe = false }: DroneSwarmProps) {
-  const { nodes, materials } = useGLTF("/models/drone.glb") as GLTFResult;
+  const { nodes, materials } = useGLTF(DRONE_MODEL_PATH);
+  const bodyMaterial = getStandardMaterial(materials, "body");
+  const metalMaterial = getStandardMaterial(materials, "metal");
   const count = positions.length / 3;
 
   const dronePositions = useMemo(() => {
@@ -65,15 +72,15 @@ export function DroneSwarm({ positions, wireframe = false }: DroneSwarmProps) {
 
   return (
     <>
-      <DronePart {...partProps} mesh={nodes.arms} material={materials.body} />
-      <DronePart {...partProps} mesh={nodes.body} material={materials.body} />
-      <DroneLight {...partProps} mesh={nodes.light} />
-      <DronePart {...partProps} mesh={nodes.propeller} material={materials.body} spins />
-      <DronePart {...partProps} mesh={nodes.propeller002} material={materials.body} spins />
-      <DronePart {...partProps} mesh={nodes.propeller003} material={materials.body} spins />
-      <DronePart {...partProps} mesh={nodes.propeller004} material={materials.body} spins />
-      <DronePart {...partProps} mesh={nodes.propeller_fasteners} material={materials.metal} />
-      <DronePart {...partProps} mesh={nodes.washer} material={materials.body} />
+      <DronePart {...partProps} mesh={getMesh(nodes, "arms")} material={bodyMaterial} />
+      <DronePart {...partProps} mesh={getMesh(nodes, "body")} material={bodyMaterial} />
+      <DroneLight {...partProps} mesh={getMesh(nodes, "light")} />
+      <DronePart {...partProps} mesh={getMesh(nodes, "propeller")} material={bodyMaterial} spins />
+      <DronePart {...partProps} mesh={getMesh(nodes, "propeller002")} material={bodyMaterial} spins />
+      <DronePart {...partProps} mesh={getMesh(nodes, "propeller003")} material={bodyMaterial} spins />
+      <DronePart {...partProps} mesh={getMesh(nodes, "propeller004")} material={bodyMaterial} spins />
+      <DronePart {...partProps} mesh={getMesh(nodes, "propeller_fasteners")} material={metalMaterial} />
+      <DronePart {...partProps} mesh={getMesh(nodes, "washer")} material={bodyMaterial} />
     </>
   );
 }
@@ -140,4 +147,4 @@ function DroneLight(props: DronePartBaseProps) {
   );
 }
 
-useGLTF.preload("/models/drone.glb");
+useGLTF.preload(DRONE_MODEL_PATH);
