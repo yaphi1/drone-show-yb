@@ -6,21 +6,21 @@ import styles from "./TimelineControls.module.css";
 
 /**
  * A debugging aid for jumping around the show without watching it from the start. Hidden until
- * the "d" key is pressed, so it never shows during a real run.
+ * the "t" key is pressed, so it never shows during a real run.
  */
 export function TimelineControls({ clock }: { clock: ShowClock }) {
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
-    const toggleOnD = (event: KeyboardEvent) => {
+    const toggleOnT = (event: KeyboardEvent) => {
       const isShortcut = event.metaKey || event.ctrlKey || event.altKey;
-      if (event.repeat || isShortcut || event.key.toLowerCase() !== "d") {
+      if (event.repeat || isShortcut || event.key.toLowerCase() !== "t") {
         return;
       }
       setIsVisible((wasVisible) => !wasVisible);
     };
-    window.addEventListener("keydown", toggleOnD);
-    return () => window.removeEventListener("keydown", toggleOnD);
+    window.addEventListener("keydown", toggleOnT);
+    return () => window.removeEventListener("keydown", toggleOnT);
   }, []);
 
   return isVisible && <TimelinePanel clock={clock} />;
@@ -41,6 +41,9 @@ function TimelinePanel({ clock }: { clock: ShowClock }) {
     return () => cancelAnimationFrame(frame);
   }, [clock]);
 
+  // The show keeps running past the end so the propellers keep spinning, but nothing else changes.
+  const shownTime = Math.min(time, end);
+
   const togglePlaying = () => {
     clock.setPlaying(!isPlaying);
     setIsPlaying(!isPlaying);
@@ -58,14 +61,14 @@ function TimelinePanel({ clock }: { clock: ShowClock }) {
         min={0}
         max={end}
         step={0.01}
-        value={Math.min(time, end)}
+        value={shownTime}
         onChange={(event) => clock.seek(event.target.valueAsNumber)}
         onPointerDown={() => clock.setScrubbing(true)}
         onPointerUp={() => clock.setScrubbing(false)}
         onPointerCancel={() => clock.setScrubbing(false)}
       />
       <span className={styles.time}>
-        {time.toFixed(2)} / {end.toFixed(2)} s
+        {shownTime.toFixed(2)} / {end.toFixed(2)} s
       </span>
     </div>
   );
