@@ -1,6 +1,5 @@
 Todo
 
-- Remove next.js favicon and hide nextjs debug icon by default
 - Check if we're using WebGPU by default. If not, use WebGPU as the renderer.
 - Set up multiple instances of drones
 - Make drone's light glow using luminescence (or whatever it's called) and a bloom pass
