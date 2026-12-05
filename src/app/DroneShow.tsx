@@ -10,6 +10,7 @@ import {
   min,
   mix,
   rotate,
+  select,
   sin,
   smoothstep,
   vec3,
@@ -61,14 +62,31 @@ const HOVER_WANDER = {
 /** Lifts the first drone so its light, which hangs below the body, clears the floor. */
 const FLOOR_HEIGHT = 0.03;
 
-/** How far beside its grid spot each drone starts, so it begins out of view. */
-const FLY_IN_DISTANCE = 120;
-const FLY_IN_DURATION = 8;
+/** How far beside its grid spot each drone starts: just past the fog while the camera is close. */
+const FLY_IN_DISTANCE = 60;
 /**
  * Up to how much farther out each row starts, so the rows don't all reach the grid in step. Every
  * drone in a row starts the same extra distance out, so no drone catches up with the one ahead.
  */
-const FLY_IN_ROW_EXTRA_DISTANCE = 30;
+const FLY_IN_ROW_EXTRA_DISTANCE = 15;
+/**
+ * How the drones fly in, like real show drones: ease up to a steady cruise, then brake gently over
+ * a long stretch and settle into place, rather than zipping in and stopping dead.
+ */
+const FLY_IN_MOTION = {
+  /** World units per second. About 14 drone lengths a second. */
+  cruiseSpeed: 7,
+  /** Share of the trip spent speeding up. */
+  accelerationShare: 0.25,
+  /** Share of the trip spent braking. Longer than speeding up, so drones ease into their spots. */
+  brakingShare: 0.45,
+};
+/**
+ * Cruise speed as a multiple of the average speed. Speeding up and braking each cover half the
+ * distance they would at cruise speed, so cruising has to make up the rest.
+ */
+const FLY_IN_CRUISE_FACTOR =
+  1 / (1 - (FLY_IN_MOTION.accelerationShare + FLY_IN_MOTION.brakingShare) / 2);
 /**
  * Seconds between the innermost and outermost columns setting off, so the grid fills outward.
  * Long, so a few drones trickle in around the hero while the camera is still close.
@@ -192,7 +210,7 @@ export function planShow(parts: DronePartSpec[]): ShowPlan {
       start: gridSpot.clone().setX(gridSpot.x + side * distance),
       arrivalStart,
       // Longer trips take proportionally longer, so every drone flies at the same speed.
-      arrivalEnd: arrivalStart + FLY_IN_DURATION * (distance / FLY_IN_DISTANCE),
+      arrivalEnd: arrivalStart + (distance * FLY_IN_CRUISE_FACTOR) / FLY_IN_MOTION.cruiseSpeed,
     };
   });
 
@@ -297,7 +315,13 @@ function createFlightPath(flights: Flight[]): PositionAt {
   const departure = spinCenterAndDeparture.w;
 
   return (showTime) => {
-    const arrivalProgress = smoothstep(start.w, grid.w, showTime);
+    const tripProgress = clamp(showTime.sub(start.w).div(grid.w.sub(start.w)), 0, 1);
+    // The hero's liftoff keeps its plain ease, which the camera following it matches.
+    const arrivalProgress = select(
+      instanceIndex.equal(0),
+      smoothstep(start.w, grid.w, showTime),
+      flyInProgress(tripProgress),
+    );
     // Each drone gets its own phase per axis, so neighbors don't wander in step.
     const phase = float(instanceIndex);
     const wanderAxis = (waves: typeof HOVER_WANDER.x, axisOffset: number) =>
@@ -322,6 +346,23 @@ function createFlightPath(flights: Flight[]): PositionAt {
     );
     return mix(gridPosition, hover(circlingSlot, showTime), formationProgress);
   };
+}
+
+/**
+ * How far along its fly-in a drone is, from 0 to 1, given how much of the trip's time has passed.
+ * Speed ramps smoothly up to cruise, holds, then ramps smoothly back down to zero. The ramps are
+ * smoothsteps in speed, so acceleration never jumps and the drone settles rather than stopping
+ * dead. Each ramp's distance is the integral of a smoothstep: x³ - x⁴/2.
+ */
+function flyInProgress(time: THREE.Node<"float">) {
+  const { accelerationShare, brakingShare } = FLY_IN_MOTION;
+  const rampDistance = (x: THREE.Node<"float">) => x.mul(x).mul(x).mul(float(1).sub(x.div(2)));
+  const speedingUp = rampDistance(clamp(time.div(accelerationShare), 0, 1)).mul(accelerationShare);
+  const cruising = clamp(time.sub(accelerationShare), 0, 1 - accelerationShare - brakingShare);
+  const braking = float(0.5)
+    .sub(rampDistance(clamp(float(1).sub(time).div(brakingShare), 0, 1)))
+    .mul(brakingShare);
+  return speedingUp.add(cruising).add(braking).mul(FLY_IN_CRUISE_FACTOR);
 }
 
 /**
