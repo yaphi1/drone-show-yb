@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { instancedArray, instanceIndex, mix, rotate, smoothstep, time, vec3 } from "three/tsl";
+import { instancedArray, instanceIndex, mix, rotate, sin, smoothstep, time, vec3 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { type FormationSlot, createFormation } from "./createFormation";
 import { DroneSwarm, useDroneParts } from "./Drone";
@@ -12,6 +12,19 @@ const FORMATION_SPACING = 0.7;
 export const FORMATION_HEIGHT = 8;
 /** Radians per second. Slow, so the big propellers read as part of one giant drone. */
 const FORMATION_PROPELLER_SPEED = 0.8;
+
+/**
+ * The giant drone's hover. Each axis drifts on its own slow sine, with periods that don't divide
+ * evenly, so the motion never visibly repeats. Amplitudes are in world units, speeds in radians
+ * per second.
+ */
+const HOVER_DRIFT = {
+  x: { amplitude: 1.5, speed: 0.31 },
+  y: { amplitude: 0.6, speed: 0.73 },
+  z: { amplitude: 1, speed: 0.23 },
+};
+/** Radians. About 2 degrees: enough to read as a lean without looking unstable. */
+const HOVER_MAX_TILT = 0.035;
 
 const LAUNCH_PAD_SPACING = 1.5;
 /** Lifts drones on the pad so their light, which hangs below the body, clears the floor. */
@@ -98,7 +111,7 @@ function getSpinDirections(slots: FormationSlot[]) {
 
 /**
  * Each drone's position as a function of time: eased from its launch pad toward its slot, with
- * spinning slots circling their center the whole way.
+ * spinning slots circling their center and every slot hovering with the giant drone the whole way.
  */
 function createFlightPositionNode(flights: Flight[]) {
   // vec4 rather than vec3 because WGSL pads vec3 array elements to 16 bytes anyway, so the
@@ -121,5 +134,28 @@ function createFlightPositionNode(flights: Flight[]) {
   const circlingSlot = rotate(slot.xyz.sub(spinCenter), vec3(0, spinAngle, 0)).add(spinCenter);
   const takeoffTime = launch.w;
   const flightProgress = smoothstep(takeoffTime, takeoffTime.add(FLIGHT_DURATION), time);
-  return mix(launch.xyz, circlingSlot, flightProgress);
+  return mix(launch.xyz, hover(circlingSlot), flightProgress);
+}
+
+/**
+ * Moves a formation slot with the giant drone as it hovers: a slow drift plus a lean. A real
+ * drone tilts toward where it's accelerating, and on a sine drift acceleration peaks at the far
+ * ends of the swing, pointing back toward the middle. So the lean follows the same sine as the
+ * drift, tipping the top back toward center as the drone slows at each end.
+ */
+function hover(slotPosition: THREE.Node<"vec3">) {
+  const swingX = sin(time.mul(HOVER_DRIFT.x.speed));
+  const swingY = sin(time.mul(HOVER_DRIFT.y.speed).add(1));
+  const swingZ = sin(time.mul(HOVER_DRIFT.z.speed).add(2));
+
+  const drift = vec3(
+    swingX.mul(HOVER_DRIFT.x.amplitude),
+    swingY.mul(HOVER_DRIFT.y.amplitude),
+    swingZ.mul(HOVER_DRIFT.z.amplitude),
+  );
+  // Turning about +z tips the top toward -x, and turning about +x tips it toward +z.
+  const lean = vec3(swingZ.mul(-HOVER_MAX_TILT), 0, swingX.mul(HOVER_MAX_TILT));
+
+  const pivot = vec3(0, FORMATION_HEIGHT, 0);
+  return rotate(slotPosition.sub(pivot), lean).add(pivot).add(drift);
 }
