@@ -208,7 +208,7 @@ function planCameraMoves(plan: ShowPlan): CameraMove[] {
   // One long pull back across both flights, so the audience slowly takes in how many drones
   // there are. It passes over the whole grid just as the drones leave it for the formation.
   const zoomOut: CameraMove = [
-    { ...followLiftoff[1], time: TIMELINE.flyInStart },
+    { ...followLiftoff[1], time: TIMELINE.zoomOutStart },
     {
       time: formationStart,
       target: new THREE.Vector3(0, GRID_HEIGHT, 0),

@@ -64,8 +64,11 @@ const FLOOR_HEIGHT = 0.03;
 /** How far beside its grid spot each drone starts, so it begins out of view. */
 const FLY_IN_DISTANCE = 120;
 const FLY_IN_DURATION = 8;
-/** Seconds between the innermost and outermost columns setting off, so the grid fills outward. */
-const FLY_IN_COLUMN_SPREAD = 10;
+/**
+ * Seconds between the innermost and outermost columns setting off, so the grid fills outward.
+ * Long, so a few drones trickle in around the hero while the camera is still close.
+ */
+const FLY_IN_COLUMN_SPREAD = 18.5;
 /** Seconds between the front and back rows setting off, so the arrival isn't one flat wall. */
 const FLY_IN_ROW_SPREAD = 1.5;
 /** Seconds the full grid hovers before heading for the formation. */

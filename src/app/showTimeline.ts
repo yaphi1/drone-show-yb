@@ -18,8 +18,13 @@ export const TIMELINE = {
   nightEnd: 18.5,
   lightOnStart: 18.5,
   lightOnEnd: 19.5,
-  /** The other drones start flying in from the sides. */
-  flyInStart: 22.5,
+  /**
+   * The other drones start flying in from the sides. They start far out in the fog, so the first
+   * ones only come into view about 6 seconds later, while the camera is still close on the hero.
+   */
+  flyInStart: 14,
+  /** The camera starts pulling back from the hero to take in the arriving drones. */
+  zoomOutStart: 22.5,
 } as const;
 
 /** 0 before `start`, 1 after `end`, eased in between. Matches TSL's `smoothstep`. */
