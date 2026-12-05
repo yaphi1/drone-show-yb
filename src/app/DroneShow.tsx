@@ -65,6 +65,11 @@ const FLOOR_HEIGHT = 0.03;
 const FLY_IN_DISTANCE = 120;
 const FLY_IN_DURATION = 8;
 /**
+ * Up to how much farther out each row starts, so the rows don't all reach the grid in step. Every
+ * drone in a row starts the same extra distance out, so no drone catches up with the one ahead.
+ */
+const FLY_IN_ROW_EXTRA_DISTANCE = 30;
+/**
  * Seconds between the innermost and outermost columns setting off, so the grid fills outward.
  * Long, so a few drones trickle in around the hero while the camera is still close.
  */
@@ -179,13 +184,15 @@ export function planShow(parts: DronePartSpec[]): ShowPlan {
       TIMELINE.flyInStart +
       (Math.abs(offset) / maxColumnOffset) * FLY_IN_COLUMN_SPREAD +
       (row / Math.max(rowCount - 1, 1)) * FLY_IN_ROW_SPREAD;
+    const distance = FLY_IN_DISTANCE + seededRandom(row) * FLY_IN_ROW_EXTRA_DISTANCE;
     return {
       slot,
       gridSpot,
       row,
-      start: gridSpot.clone().setX(gridSpot.x + side * FLY_IN_DISTANCE),
+      start: gridSpot.clone().setX(gridSpot.x + side * distance),
       arrivalStart,
-      arrivalEnd: arrivalStart + FLY_IN_DURATION,
+      // Longer trips take proportionally longer, so every drone flies at the same speed.
+      arrivalEnd: arrivalStart + FLY_IN_DURATION * (distance / FLY_IN_DISTANCE),
     };
   });
 
@@ -204,6 +211,12 @@ export function planShow(parts: DronePartSpec[]): ShowPlan {
     formationStart + (rowCount - 1) * ROW_DEPARTURE_STAGGER + FORMATION_FLIGHT_DURATION;
 
   return { flights, heroSpot: hero.gridSpot, gridRadius, gridComplete, formationStart, formationEnd };
+}
+
+/** A fixed number from 0 to 1 for each seed, so the show plays the same way every time. */
+function seededRandom(seed: number) {
+  const value = Math.sin((seed + 1) * 12.9898) * 43758.5453;
+  return value - Math.floor(value);
 }
 
 type DroneShowProps = {
