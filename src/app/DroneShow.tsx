@@ -1,10 +1,13 @@
 import { useMemo } from "react";
 import {
+  atan,
   clamp,
   float,
   instancedArray,
   instanceIndex,
+  length,
   max,
+  min,
   mix,
   rotate,
   sin,
@@ -70,6 +73,24 @@ const GRID_HOLD = 3;
 /** Seconds between one grid row heading for the formation and the next. */
 const ROW_DEPARTURE_STAGGER = 0.3;
 const FORMATION_FLIGHT_DURATION = 9;
+
+/**
+ * How drones lean as they fly. A drone moves by tilting its thrust: it leans toward where it's
+ * speeding up, back when braking, and a little forward at cruising speed to push through the air.
+ */
+const FLIGHT_LEAN = {
+  /** World units per second squared. Against it, a sideways push of the same size leans 45 degrees. */
+  gravity: 16,
+  /** How much a drone leans into its speed, per second. */
+  drag: 0.15,
+  /** Radians. About 20 degrees, so fast starts and stops stay graceful. */
+  maxAngle: 0.35,
+  /**
+   * Seconds. The lean follows the path's motion averaged over this much time either side, so
+   * drones ease into a lean rather than snapping at the start of a flight.
+   */
+  smoothing: 0.3,
+};
 
 type Flight = {
   slot: FormationSlot;
@@ -198,16 +219,18 @@ type DroneShowProps = {
 };
 
 export function DroneShow({ plan, showTime, isHeroAlone, ...swarmProps }: DroneShowProps) {
-  const dronePosition = useMemo(
-    () => createFlightPositionNode(plan.flights, showTime),
-    [plan, showTime],
-  );
+  const { dronePosition, droneTilt } = useMemo(() => {
+    const positionAt = createFlightPath(plan.flights);
+    const dronePosition = positionAt(showTime);
+    return { dronePosition, droneTilt: createLeanNode(positionAt, dronePosition, showTime) };
+  }, [plan, showTime]);
   const propellerAngle = useMemo(() => createPropellerAngleNode(showTime), [showTime]);
 
   return (
     <DroneSwarm
       count={isHeroAlone ? 1 : plan.flights.length}
       dronePosition={dronePosition}
+      droneTilt={droneTilt}
       propellerAngle={propellerAngle}
       {...swarmProps}
     />
@@ -226,12 +249,14 @@ function createPropellerAngleNode(showTime: THREE.Node<"float">) {
   return rampTime.mul(rampTime).div(2 * propellerSpinUp).add(fullSpeedTime).mul(PROPELLER_SPEED);
 }
 
+type PositionAt = (time: THREE.Node<"float">) => THREE.Node<"vec3">;
+
 /**
  * Each drone's position as a function of time: eased from its start to its grid spot, then from
  * the grid to its formation slot. Spinning slots circle their center and every slot hovers with
  * the giant drone the whole way.
  */
-function createFlightPositionNode(flights: Flight[], showTime: THREE.Node<"float">) {
+function createFlightPath(flights: Flight[]): PositionAt {
   // vec4 rather than vec3 because WGSL pads vec3 array elements to 16 bytes anyway, so the
   // spare w carries one extra value per drone.
   const startData = new Float32Array(flights.length * 4);
@@ -255,30 +280,57 @@ function createFlightPositionNode(flights: Flight[], showTime: THREE.Node<"float
   const spinCenter = spinCenterAndDeparture.xyz;
   const departure = spinCenterAndDeparture.w;
 
-  const arrivalProgress = smoothstep(start.w, grid.w, showTime);
-  // Each drone gets its own phase per axis, so neighbors don't wander in step.
-  const phase = float(instanceIndex);
-  const wanderAxis = (waves: typeof HOVER_WANDER.x, axisOffset: number) =>
-    waves
-      .map(({ amplitude, speed }, wave) =>
-        sin(showTime.mul(speed).add(phase.mul(1 + wave + axisOffset))).mul(amplitude),
-      )
-      .reduce((sum, wave) => sum.add(wave));
-  const wander = vec3(
-    wanderAxis(HOVER_WANDER.x, 0),
-    wanderAxis(HOVER_WANDER.y, 2),
-    wanderAxis(HOVER_WANDER.z, 4),
-  );
-  const gridPosition = mix(start.xyz, grid.xyz, arrivalProgress).add(wander.mul(arrivalProgress));
+  return (showTime) => {
+    const arrivalProgress = smoothstep(start.w, grid.w, showTime);
+    // Each drone gets its own phase per axis, so neighbors don't wander in step.
+    const phase = float(instanceIndex);
+    const wanderAxis = (waves: typeof HOVER_WANDER.x, axisOffset: number) =>
+      waves
+        .map(({ amplitude, speed }, wave) =>
+          sin(showTime.mul(speed).add(phase.mul(1 + wave + axisOffset))).mul(amplitude),
+        )
+        .reduce((sum, wave) => sum.add(wave));
+    const wander = vec3(
+      wanderAxis(HOVER_WANDER.x, 0),
+      wanderAxis(HOVER_WANDER.y, 2),
+      wanderAxis(HOVER_WANDER.z, 4),
+    );
+    const gridPosition = mix(start.xyz, grid.xyz, arrivalProgress).add(wander.mul(arrivalProgress));
 
-  const spinAngle = showTime.mul(FORMATION_PROPELLER_SPEED).mul(slot.w);
-  const circlingSlot = rotate(slot.xyz.sub(spinCenter), vec3(0, spinAngle, 0)).add(spinCenter);
-  const formationProgress = smoothstep(
-    departure,
-    departure.add(FORMATION_FLIGHT_DURATION),
-    showTime,
-  );
-  return mix(gridPosition, hover(circlingSlot, showTime), formationProgress);
+    const spinAngle = showTime.mul(FORMATION_PROPELLER_SPEED).mul(slot.w);
+    const circlingSlot = rotate(slot.xyz.sub(spinCenter), vec3(0, spinAngle, 0)).add(spinCenter);
+    const formationProgress = smoothstep(
+      departure,
+      departure.add(FORMATION_FLIGHT_DURATION),
+      showTime,
+    );
+    return mix(gridPosition, hover(circlingSlot, showTime), formationProgress);
+  };
+}
+
+/**
+ * How far each drone leans, as rotations about x and z. Velocity and acceleration come from
+ * sampling the path a moment before and after now, so the lean always agrees with the path,
+ * however its flights change. Only horizontal motion tilts a drone: climbing just takes more thrust.
+ */
+function createLeanNode(
+  positionAt: PositionAt,
+  position: THREE.Node<"vec3">,
+  showTime: THREE.Node<"float">,
+) {
+  const { gravity, drag, maxAngle, smoothing } = FLIGHT_LEAN;
+  const before = positionAt(showTime.sub(smoothing));
+  const after = positionAt(showTime.add(smoothing));
+  const velocity = after.sub(before).div(2 * smoothing);
+  const acceleration = after.sub(position.mul(2)).add(before).div(smoothing * smoothing);
+
+  const push = acceleration.add(velocity.mul(drag)).xz;
+  const pushStrength = length(push);
+  const angle = min(atan(pushStrength.div(gravity)), maxAngle);
+  // Guards against dividing by zero when a drone is still.
+  const direction = push.div(max(pushStrength, 1e-4));
+  // Turning about +x tips the top toward +z, and turning about +z tips it toward -x.
+  return vec3(direction.y.mul(angle), 0, direction.x.negate().mul(angle));
 }
 
 /**

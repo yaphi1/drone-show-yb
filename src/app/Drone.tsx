@@ -99,6 +99,8 @@ type DroneSwarmProps = {
   count: number;
   /** Each drone's position, evaluated per instance on the GPU (it can read `instanceIndex`). */
   dronePosition: THREE.Node<"vec3">;
+  /** Each drone's lean as rotations about x, y and z, applied about its center. */
+  droneTilt: THREE.Node<"vec3">;
   /** How far the propellers have turned, in radians. Positive turns counterclockwise from above. */
   propellerAngle: THREE.Node<"float">;
   /** 0 to 1: how brightly the lights glow. */
@@ -151,8 +153,9 @@ type DronePartProps = DroneSwarmProps & {
 
 /**
  * Places one model part in every drone. The position node runs per vertex: it spins the part
- * about its own center if needed, moves it to its spot within the drone, then to the drone's
- * position. Normals aren't rotated with spinning propellers; at this speed nobody can tell.
+ * about its own center if needed, moves it to its spot within the drone, tilts it with the drone,
+ * then moves it to the drone's position. Normals aren't rotated with spinning propellers or the
+ * tilt; at these speeds and angles nobody can tell.
  *
  * During the scan the part is drawn twice: solid behind the scan line and wireframe ahead of it.
  */
@@ -160,6 +163,7 @@ function DronePart({
   part,
   count,
   dronePosition,
+  droneTilt,
   propellerAngle,
   lightLevel,
   fogVisibility,
@@ -193,7 +197,7 @@ function DronePart({
     const scanGlowColor = color(LIGHT_COLOR).mul(scanGlow);
 
     return {
-      position: inDrone.add(dronePosition),
+      position: rotate(inDrone, droneTilt).add(dronePosition),
       solidMask: behindScanLine.greaterThanEqual(0),
       wireframeMask: behindScanLine.lessThan(0),
       lightColor: mix(color(LIGHT_OFF_COLOR), color("black"), lightLevel),
@@ -202,7 +206,7 @@ function DronePart({
         .add(scanGlowColor),
       scanGlow: scanGlowColor,
     };
-  }, [mesh, spinDirection, dronePosition, propellerAngle, lightLevel, fogVisibility, solidReveal, scanRange]);
+  }, [mesh, spinDirection, dronePosition, droneTilt, propellerAngle, lightLevel, fogVisibility, solidReveal, scanRange]);
 
   const layer = (isWireframe: boolean) => {
     const maskNode = isWireframe ? nodes.wireframeMask : nodes.solidMask;
