@@ -1,16 +1,19 @@
 import * as THREE from "three/webgpu";
 
+/** 1 turns counterclockwise seen from above, -1 clockwise. */
+export type SpinDirection = 1 | -1;
+
 export type FormationPart = {
   /** The part as loaded from the GLB. Its position is its offset within the model. */
   mesh: THREE.Mesh;
-  /** Whether the part spins about its own vertical axis, like a propeller. */
-  spins?: boolean;
+  /** Set for parts that spin about their own vertical axis, like propellers. */
+  spinDirection?: SpinDirection;
 };
 
 export type FormationSlot = {
   position: THREE.Vector3;
-  /** The center the slot circles around, for slots on a spinning part. */
-  spinCenter?: THREE.Vector3;
+  /** Set for slots on a spinning part, which circle the part's center. */
+  spin?: { center: THREE.Vector3; direction: SpinDirection };
 };
 
 type FormationOptions = {
@@ -34,15 +37,17 @@ export function createFormation(parts: FormationPart[], options: FormationOption
   const slots: FormationSlot[] = [];
   const sweptDiscs: SweptDisc[] = [];
 
-  const spinningParts = parts.filter((part) => part.spins);
-  const stationaryParts = parts.filter((part) => !part.spins);
+  const stationaryParts = parts.filter((part) => !part.spinDirection);
 
-  for (const { mesh } of spinningParts) {
+  for (const { mesh, spinDirection } of parts) {
+    if (!spinDirection) {
+      continue;
+    }
     const center = toFormationSpace(mesh.position, new THREE.Vector3(), options);
     sweptDiscs.push(getSweptDisc(mesh, center, options));
     for (const point of sampleEdges(mesh, options)) {
       if (accepted.tryAdd(point)) {
-        slots.push({ position: point, spinCenter: center });
+        slots.push({ position: point, spin: { center, direction: spinDirection } });
       }
     }
   }

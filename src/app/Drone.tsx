@@ -3,6 +3,7 @@ import type { ObjectMap } from "@react-three/fiber";
 import { useMemo } from "react";
 import { float, instanceIndex, positionLocal, rotate, time, vec3 } from "three/tsl";
 import * as THREE from "three/webgpu";
+import type { SpinDirection } from "./createFormation";
 
 const DRONE_MODEL_PATH = "/models/drone.glb";
 
@@ -34,7 +35,8 @@ export type DronePartSpec = {
   mesh: THREE.Mesh;
   /** "light" marks the glowing part, which gets an emissive material instead. */
   material: THREE.MeshStandardMaterial | "light";
-  spins: boolean;
+  /** Set for propellers, which spin about their own vertical axis. */
+  spinDirection?: SpinDirection;
 };
 
 /** Every part of the drone model. Shared by the swarm and the formation built from the model. */
@@ -44,27 +46,29 @@ export function useDroneParts(): DronePartSpec[] {
   return useMemo(() => {
     const body = getStandardMaterial(materials, "body");
     const metal = getStandardMaterial(materials, "metal");
-    const part = (name: string, material: DronePartSpec["material"], spins = false) => ({
-      mesh: getMesh(nodes, name),
-      material,
-      spins,
-    });
+    const part = (
+      name: string,
+      material: DronePartSpec["material"],
+      spinDirection?: SpinDirection,
+    ) => ({ mesh: getMesh(nodes, name), material, spinDirection });
 
     return [
       part("arms", body),
       part("body", body),
       part("light", "light"),
-      part("propeller", body, true),
-      part("propeller002", body, true),
-      part("propeller003", body, true),
-      part("propeller004", body, true),
+      // Neighboring propellers on a quadcopter spin in opposite directions so their torques
+      // cancel and the drone doesn't twist. These go around the drone in order, so they alternate.
+      part("propeller", body, 1),
+      part("propeller002", body, -1),
+      part("propeller003", body, 1),
+      part("propeller004", body, -1),
       part("propeller_fasteners", metal),
       part("washer", body),
     ];
   }, [nodes, materials]);
 }
 
-/** Radians per second. */
+/** Radians per second. A positive direction turns counterclockwise seen from above. */
 const PROPELLER_SPEED = 18;
 const LIGHT_COLOR = "#9be7ff";
 /** Values above 1 push the light past the bloom pass's threshold. */
@@ -111,17 +115,20 @@ type DronePartProps = {
  * position. Normals aren't rotated with spinning propellers; at this speed nobody can tell.
  */
 function DronePart({ part, count, dronePosition, wireframe }: DronePartProps) {
-  const { mesh, material, spins } = part;
+  const { mesh, material, spinDirection } = part;
 
   const positionNode = useMemo(() => {
     // Stepping each drone's phase by the golden angle keeps propellers out of lockstep
     // without needing randomness.
     const phase = float(instanceIndex).mul(GOLDEN_ANGLE);
-    const partLocal = spins
-      ? rotate(positionLocal, vec3(0, time.mul(PROPELLER_SPEED).add(phase), 0))
+    const partLocal = spinDirection
+      ? rotate(
+          positionLocal,
+          vec3(0, time.mul(PROPELLER_SPEED).add(phase).mul(spinDirection), 0),
+        )
       : positionLocal;
     return partLocal.add(vec3(...mesh.position.toArray())).add(dronePosition);
-  }, [mesh, spins, dronePosition]);
+  }, [mesh, spinDirection, dronePosition]);
 
   return (
     // Culling would use the bounding box of one undisplaced part, so it's turned off.

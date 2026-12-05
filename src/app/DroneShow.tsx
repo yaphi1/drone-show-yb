@@ -39,8 +39,6 @@ type Flight = {
   slot: FormationSlot;
   launchPad: THREE.Vector3;
   takeoffTime: number;
-  /** 1 or -1 around the slot's spin center, 0 for slots that hold still. */
-  spinDirection: number;
 };
 
 /**
@@ -74,7 +72,6 @@ function planFlights(slots: FormationSlot[]): Flight[] {
   const columnCount = Math.ceil(Math.sqrt(slots.length));
   const rowCount = Math.ceil(slots.length / columnCount);
   const slotsFrontToBack = [...slots].sort((a, b) => a.position.z - b.position.z);
-  const spinDirections = getSpinDirections(slots);
   const flights: Flight[] = [];
 
   for (let row = 0; row < rowCount; row++) {
@@ -92,21 +89,11 @@ function planFlights(slots: FormationSlot[]): Flight[] {
         slot,
         launchPad,
         takeoffTime: FIRST_TAKEOFF + row * ROW_TAKEOFF_STAGGER,
-        spinDirection: slot.spinCenter ? spinDirections.get(slot.spinCenter)! : 0,
       });
     });
   }
 
   return flights;
-}
-
-/** Neighboring propellers on a real drone spin in opposite directions, so these alternate too. */
-function getSpinDirections(slots: FormationSlot[]) {
-  const spinCenters = [...new Set(slots.flatMap((slot) => slot.spinCenter ?? []))];
-  const centersByAngle = spinCenters.sort(
-    (a, b) => Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x),
-  );
-  return new Map(centersByAngle.map((center, i) => [center, i % 2 === 0 ? 1 : -1]));
 }
 
 /**
@@ -122,8 +109,10 @@ function createFlightPositionNode(flights: Flight[]) {
 
   flights.forEach((flight, i) => {
     launchData.set([...flight.launchPad.toArray(), flight.takeoffTime], i * 4);
-    slotData.set([...flight.slot.position.toArray(), flight.spinDirection], i * 4);
-    spinCenterData.set(flight.slot.spinCenter?.toArray() ?? [0, 0, 0], i * 4);
+    const { position, spin } = flight.slot;
+    // w = 0 keeps stationary slots from turning.
+    slotData.set([...position.toArray(), spin?.direction ?? 0], i * 4);
+    spinCenterData.set(spin?.center.toArray() ?? [0, 0, 0], i * 4);
   });
 
   const launch = instancedArray(launchData, "vec4").element(instanceIndex);
