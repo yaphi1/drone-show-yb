@@ -25,6 +25,18 @@ export const TIMELINE = {
   flyInStart: 14,
   /** The camera starts pulling back from the hero to take in the arriving drones. */
   zoomOutStart: 22.5,
+  /**
+   * The camera keeps pulling back but stays low over the grid between these, so the grid seems to
+   * stretch to the horizon. It rises toward the formation after `lowPullBackEnd`, as the drones
+   * leave the grid.
+   */
+  lowPullBackStart: 37,
+  lowPullBackEnd: 55,
+  /**
+   * The camera passes through a wide, raised view while the giant propellers form, so their detail
+   * is in frame, before settling into the final view.
+   */
+  formingView: 61,
 } as const;
 
 /** 0 before `start`, 1 after `end`, eased in between. Matches TSL's `smoothstep`. */

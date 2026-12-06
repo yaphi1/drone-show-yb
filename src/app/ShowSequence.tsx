@@ -192,7 +192,7 @@ function getCameraEndTime(moves: CameraMove[]) {
 }
 
 function planCameraMoves(plan: ShowPlan): CameraMove[] {
-  const { heroSpot, gridRadius, formationStart, formationEnd } = plan;
+  const { heroSpot, formationEnd } = plan;
   const finalOffset = FINAL_CAMERA_POSITION.clone().sub(FINAL_CAMERA_TARGET);
   const closeUp = { distance: 0.5 };
 
@@ -206,14 +206,18 @@ function planCameraMoves(plan: ShowPlan): CameraMove[] {
     },
   ];
   // One long pull back across both flights, so the audience slowly takes in how many drones
-  // there are. It passes over the whole grid just as the drones leave it for the formation.
+  // there are. It stays low over the grid, where fog hides the grid's edges, and only rises once
+  // the drones leave the grid for the formation.
+  const gridCenter = new THREE.Vector3(0, GRID_HEIGHT, 0);
   const zoomOut: CameraMove = [
     { ...followLiftoff[1], time: TIMELINE.zoomOutStart },
+    { time: TIMELINE.lowPullBackStart, target: gridCenter, distance: 2.2, elevation: 0.31 },
+    { time: TIMELINE.lowPullBackEnd, target: gridCenter, distance: 12, elevation: 0.15 },
     {
-      time: formationStart,
-      target: new THREE.Vector3(0, GRID_HEIGHT, 0),
-      distance: gridRadius * 0.9,
-      elevation: 0.6,
+      time: TIMELINE.formingView,
+      target: new THREE.Vector3(0, 12, 0),
+      distance: 55,
+      elevation: 0.2,
     },
     {
       time: formationEnd,
